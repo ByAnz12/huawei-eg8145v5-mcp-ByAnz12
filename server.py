@@ -15,6 +15,7 @@ Hanya stdlib Python 3.10+, tanpa dependensi.
 """
 import base64, http.client, json, os, re, sys, time, urllib.parse
 
+PORT = int(os.environ.get('HUAWEI_MODEM_PORT', '80'))
 MODEL = 'EG8145V5'
 # Wajib diisi lewat environment, contoh: HUAWEI_MODEM_HOST=<ip-modem-anda>
 HOST = os.environ.get('HUAWEI_MODEM_HOST', '').strip()
@@ -48,7 +49,7 @@ def _session_run(reader):
     user, pwd = _secret('MODEM_USER'), _secret('MODEM_PASSWORD')
     if not user or not pwd:
         raise RuntimeError('MODEM_USER / MODEM_PASSWORD kosong di file secrets')
-    c = http.client.HTTPConnection(HOST, 80, timeout=10)
+    c = http.client.HTTPConnection(HOST, PORT, timeout=10)
     try:
         root = _get(c, '/', None)
         if 'txt_Password' not in root:
@@ -486,16 +487,213 @@ TOOLS.update(EXTRA_TOOLS)
 TOOLS.update(EXTRA2_TOOLS)
 
 
+
+# ---------- TOOL TULIS: UPnP (plan -> konfirmasi 1 -> apply dengan konfirmasi 2) ----------
+# Aturan: apply hanya jalan dengan dua konfirmasi berurutan dan token yang cocok dengan plan terakhir.
+# Plan sekali pakai, kedaluwarsa dalam WRITE_TTL_S detik. Hanya UPnP (dua flag); WAN, IPv6 WAN, TR-069,
+# ONT/OLT, DMZ, dan bridge tidak disentuh oleh kode ini.
+import secrets as _secrets
+
+WRITE_TTL_S = 600
+
+WARN_UPNP = [
+    "Dampak: UPnP mengizinkan perangkat di LAN membuka port sendiri. Mematikan UPnP bisa memutus aplikasi atau game yang bergantung padanya, dan mapping yang dibuat UPnP bisa hilang.",
+    "Di bawah CGNAT (IP WAN privat), UPnP tidak membuat akses masuk dari internet berfungsi. Tetap ada dampak di sisi LAN.",
+    "Modem hanya mengizinkan SATU sesi web. Jangan buka halaman admin modem di browser saat apply; sesi browser yang sedang login bisa terputus.",
+    "Hanya UPnP (flag MainUPnP dan SlvUPnP). WAN PPPoE/VLAN, IPv6 WAN, TR-069, dan ONT/OLT tidak disentuh.",
+    "Jika apply mengembalikan 'Remote end closed connection', JANGAN kirim ulang. Cek log modem (Config-Log, Type:Set) dulu, karena perubahan bisa sudah masuk.",
+    "Satu perubahan per apply. Setelah apply, plan ini tidak bisa dipakai lagi.",
+]
+
+
+class _UpnpChanged(Exception):
+    pass
+
+
+def _wstate_path():
+    d = os.path.expanduser(os.environ.get('HUAWEI_MODEM_STATE_DIR', '~/.cache/huawei-modem-mcp'))
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    return os.path.join(d, 'upnp_plan_' + MODEL + '.json')
+
+
+def _wsave(st):
+    p = _wstate_path(); tmp = p + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump(st, f)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, p)
+
+
+def _wload():
+    p = _wstate_path()
+    if not os.path.exists(p):
+        return None
+    with open(p, encoding='utf-8') as f:
+        return json.load(f)
+
+
+def _check_plan(st, plan_id, need_stage):
+    if not st:
+        return 'belum ada plan. Jalankan modem_upnp_plan dulu.'
+    if st.get('plan_id') != plan_id:
+        return 'plan_id tidak cocok dengan plan terakhir. Jalankan plan baru.'
+    if st.get('used'):
+        return 'plan ini sudah dipakai. Jalankan plan baru.'
+    if time.time() - st.get('created', 0) > WRITE_TTL_S:
+        return 'plan sudah kedaluwarsa. Jalankan plan baru.'
+    if st.get('stage') != need_stage:
+        return 'langkah belum berurutan. Konfirmasi 1 harus diterima sebelum apply.'
+    return None
+
+
+def _read_upnp(c, ck):
+    src = _page(c, '/html/bbsp/upnp/upnp.asp', ck)
+    mm = re.search(r"enblMainUpnp\s*=\s*'([01])'", src)
+    sm = re.search(r"enblSlvUpnp\s*=\s*'([01])'", src)
+    tk = re.search(r'name="onttoken"[^>]*?value="([^"]+)"', src)
+    if not (mm and sm and tk):
+        raise RuntimeError('halaman UPnP tidak terbaca dengan format yang dikenal')
+    return {'main': mm.group(1), 'slv': sm.group(1), 'token': tk.group(1)}
+
+
+def upnp_plan(args):
+    try:
+        new = str(int(args.get('enable')))
+    except Exception:
+        return {'status': 'error', 'pesan': 'enable harus 0 atau 1'}
+    if new not in ('0', '1'):
+        return {'status': 'error', 'pesan': 'enable harus 0 atau 1'}
+    cur = _session_run(_read_upnp)
+    before = {'main': cur['main'], 'slv': cur['slv']}
+    if before['main'] == new and before['slv'] == new:
+        return {'status': 'tidak_ada_perubahan', 'pesan': 'UPnP sudah ' + _fmt_state(new) + '. Tidak ada plan dibuat.'}
+    plan_id = _secrets.token_hex(4)
+    c1 = 'SETUJU-UPNP-' + new
+    c2 = 'SETUJU-RISIKO-UPNP-' + new + '-' + plan_id.upper()
+    _wsave({'tool': 'upnp', 'plan_id': plan_id, 'enable': new, 'before': before, 'created': time.time(),
+            'stage': 'planned', 'c1': c1, 'c2': c2, 'used': False})
+    notes = []
+    if before['main'] != before['slv']:
+        notes.append('Keadaan awal dua flag tidak sama. Rollback persis tidak bisa dengan satu toggle; cek manual.')
+    rb = 'Rollback: buat plan baru dengan enable=' + before['main'] + ' (lalu dua konfirmasi baru).'
+    return {
+        'status': 'plan', 'tool_apply': 'modem_upnp_apply', 'plan_id': plan_id,
+        'perubahan': {
+            'X_HW_MainUPnP.Enable': {'lama': _fmt_state(before['main']), 'baru': _fmt_state(new)},
+            'X_HW_SlvUPnP.Enable': {'lama': _fmt_state(before['slv']), 'baru': _fmt_state(new)},
+        },
+        'risiko': 'rendah',
+        'catatan': notes,
+        'rollback': rb,
+        'warning': WARN_UPNP,
+        'konfirmasi_1': c1,
+        'langkah_berikutnya': 'Setujui isi plan dengan mengirim modem_upnp_confirm1(plan_id, confirm1=' + c1 + '). Konfirmasi 2 baru muncul setelah itu.',
+        'berlaku_detik': WRITE_TTL_S,
+    }
+
+
+def upnp_confirm1(args):
+    st = _wload()
+    err = _check_plan(st, str(args.get('plan_id', '')), 'planned')
+    if err:
+        return {'status': 'error', 'pesan': err}
+    if str(args.get('confirm1', '')).strip() != st['c1']:
+        return {'status': 'error', 'pesan': 'konfirmasi 1 tidak cocok. Plan tetap menunggu.'}
+    st['stage'] = 'c1_ok'
+    _wsave(st)
+    return {
+        'status': 'konfirmasi_1_diterima',
+        'perubahan': 'UPnP ' + _fmt_state(st['before']['main']) + ' -> ' + _fmt_state(st['enable']),
+        'warning': WARN_UPNP,
+        'konfirmasi_2': st['c2'],
+        'langkah_berikutnya': 'Apply hanya jalan jika Anda menyetujui warning di atas dengan mengirim modem_upnp_apply(plan_id, confirm1, confirm2=' + st['c2'] + ').',
+    }
+
+
+def upnp_apply(args):
+    st = _wload()
+    pid = str(args.get('plan_id', ''))
+    err = _check_plan(st, pid, 'c1_ok')
+    if err:
+        return {'status': 'error', 'pesan': err}
+    if str(args.get('confirm1', '')).strip() != st['c1']:
+        return {'status': 'error', 'pesan': 'konfirmasi 1 tidak cocok. Apply ditolak.'}
+    if str(args.get('confirm2', '')).strip() != st['c2']:
+        return {'status': 'error', 'pesan': 'konfirmasi 2 tidak cocok. Apply ditolak.'}
+    # tandai dipakai sebelum kirim apa pun ke modem: plan ini hanya boleh sekali
+    st['used'] = True; st['stage'] = 'dipakai'
+    _wsave(st)
+    new, before = st['enable'], st['before']
+
+    def write(c, ck):
+        cur = _read_upnp(c, ck)
+        if cur['main'] != before['main'] or cur['slv'] != before['slv']:
+            raise _UpnpChanged(cur)
+        body = urllib.parse.urlencode([('x.Enable', new), ('y.Enable', new), ('x.X_HW_Token', cur['token'])])
+        url = ('/set.cgi?x=InternetGatewayDevice.X_HW_MainUPnP&y=InternetGatewayDevice.X_HW_SlvUPnP'
+               '&RequestFile=html/bbsp/upnp/upnp.asp')
+        time.sleep(1)
+        c.request('POST', url, body=body, headers={
+            'Content-Type': 'application/x-www-form-urlencoded', 'Cookie': ck,
+            'Content-Length': str(len(body)), **H})
+        r = c.getresponse(); r.read()
+        return {'http_status': r.status}
+
+    result = {'plan_id': pid, 'sebelum': before}
+    try:
+        result['kirim'] = _session_run(write)
+    except _UpnpChanged as e:
+        result.update({'status': 'dibatalkan', 'pesan': 'nilai UPnP berubah sejak plan. Tidak ada yang ditulis. Buat plan baru.'})
+        return result
+    except Exception as e:
+        result.update({'status': 'tidak_pasti', 'pesan': 'kirim gagal atau tidak ada respon: ' + str(e)[:120] +
+                       '. JANGAN kirim ulang. Cek log modem dulu, lalu baca ulang lewat modem_upnp_plan.'})
+    # baca ulang snapshot di sesi baru, lalu bandingkan
+    try:
+        after = _session_run(_read_upnp)
+        result['sesudah'] = {'main': after['main'], 'slv': after['slv']}
+        ok = after['main'] == new and after['slv'] == new
+        result['hasil'] = 'berhasil (sudah dibaca ulang)' if ok else 'belum sesuai target (lihat sesudah); cek log modem sebelum tindakan lain'
+        result.setdefault('status', 'selesai' if ok else 'belum_sesuai')
+    except Exception as e:
+        result['baca_ulang'] = 'gagal: ' + str(e)[:120]
+    return result
+
+
+def _fmt_state(v):
+    return 'aktif' if str(v) == '1' else 'nonaktif'
+
+
+_ENABLE_SCHEMA = {'type': 'object', 'properties': {'enable': {'type': 'integer', 'enum': [0, 1]}}, 'required': ['enable']}
+_CONF1_SCHEMA = {'type': 'object', 'properties': {'plan_id': {'type': 'string'}, 'confirm1': {'type': 'string'}}, 'required': ['plan_id', 'confirm1']}
+_APPLY_SCHEMA = {'type': 'object', 'properties': {'plan_id': {'type': 'string'}, 'confirm1': {'type': 'string'}, 'confirm2': {'type': 'string'}}, 'required': ['plan_id', 'confirm1', 'confirm2']}
+
+WRITE_TOOLS = {
+    'modem_upnp_plan': ('PLAN tulis UPnP: baca nilai lama, tampilkan perubahan, risiko, warning, dan rollback. Tidak menulis ke modem.', upnp_plan, _ENABLE_SCHEMA),
+    'modem_upnp_confirm1': ('Konfirmasi 1 untuk plan UPnP: menyetujui isi plan persis. Mengembalikan warning dan konfirmasi 2. Tidak menulis ke modem.', upnp_confirm1, _CONF1_SCHEMA),
+    'modem_upnp_apply': ('APPLY UPnP. Hanya jalan dengan konfirmasi 1 dan konfirmasi 2 yang cocok dengan plan terakhir. Plan sekali pakai.', upnp_apply, _APPLY_SCHEMA),
+}
+
+
 def handle(msg):
     method = msg.get('method')
     if method == 'initialize':
         return {'protocolVersion': '2025-06-18', 'capabilities': {'tools': {}},
-                'serverInfo': {'name': 'huawei-modem-mcp', 'version': '0.1.0'}}
+                'serverInfo': {'name': 'huawei-modem-mcp', 'version': '0.2.0'}}
     if method == 'tools/list':
-        return {'tools': [{'name': k, 'description': v[0],
-                           'inputSchema': {'type': 'object', 'properties': {}}} for k, v in TOOLS.items()]}
+        tools = [{'name': k, 'description': v[0], 'inputSchema': {'type': 'object', 'properties': {}}}
+                 for k, v in TOOLS.items()]
+        tools += [{'name': k, 'description': v[0], 'inputSchema': v[2]} for k, v in WRITE_TOOLS.items()]
+        return {'tools': tools}
     if method == 'tools/call':
         name = msg['params']['name']
+        args = msg['params'].get('arguments') or {}
+        if name in WRITE_TOOLS:
+            try:
+                data = WRITE_TOOLS[name][1](args)
+                return {'content': [{'type': 'text', 'text': json.dumps(data, ensure_ascii=False, indent=2)}]}
+            except Exception as e:
+                return {'isError': True, 'content': [{'type': 'text', 'text': 'ERROR: ' + str(e)}]}
         if name not in TOOLS:
             return {'isError': True, 'content': [{'type': 'text', 'text': 'tool tidak dikenal'}]}
         try:

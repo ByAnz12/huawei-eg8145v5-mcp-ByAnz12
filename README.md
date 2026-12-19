@@ -28,10 +28,23 @@ Dipakai untuk memantau modem GPON ONT dari asisten AI/MCP client, tanpa membuka 
 | `modem_dhcp_static_status` | Jumlah reservasi DHCP static dan yang aktif (IP/MAC tidak ditampilkan) |
 | `modem_static_route_status` | Jumlah route statis per interface (alamat tujuan tidak ditampilkan) |
 | `modem_dns_status` | Status konfigurasi DNS (alamat DNS tidak ditampilkan) |
+| `modem_upnp_plan` | **Tulis (plan):** baca nilai UPnP sekarang, tampilkan perubahan, risiko, warning, dan rollback. Tidak menulis ke modem |
+| `modem_upnp_confirm1` | **Tulis (konfirmasi 1):** setuju dengan isi plan persis. Mengembalikan warning dan konfirmasi 2 |
+| `modem_upnp_apply` | **Tulis (apply):** hanya jalan dengan konfirmasi 1 dan konfirmasi 2 yang cocok dengan plan terakhir. Plan sekali pakai |
 
 Sumber data: /html/bbsp/common/wan_list.asp?1603 (IPv4) dan /html/bbsp/common/wanipv6state.asp (IPv6). Device info dan LAN dibaca dari halaman web admin yang sama.
 
 Peta menu lengkap (halaman, tool yang sudah ada, dan status baca): [docs/menu-map.md](docs/menu-map.md).
+
+## Tool tulis: peringatan penting
+
+Tool tulis UPnP ada di repo ini, tapi:
+- **Modem hanya mengizinkan satu sesi web.** Jangan buka halaman admin modem di browser saat apply.
+- Setiap apply memerlukan **dua konfirmasi berurutan**: (1) setuju dengan isi plan, lalu (2) setuju dengan warning. Plan lama tidak bisa dipakai lagi setelah apply.
+- Tool ini hanya menyentuh flag UPnP (MainUPnP dan SlvUPnP). WAN PPPoE/VLAN, IPv6 WAN, TR-069, ONT/OLT, DMZ, dan bridge mode **tidak** disentuh.
+- Jika apply mengembalikan "Remote end closed connection", **jangan kirim ulang**. Cek log modem (Config-Log, `Type:Set`) dulu.
+- Gunakan tool tulis hanya setelah Anda membaca plan dan menyetujuinya. Jangan menjalankan apply tanpa membaca plan.
+- Rollback: buat plan baru dengan nilai lama, lalu dua konfirmasi baru.
 
 ## Status pengujian
 
@@ -39,11 +52,12 @@ Peta menu lengkap (halaman, tool yang sudah ada, dan status baca): [docs/menu-ma
 - Firmware lain belum diuji. Parser membaca objek JavaScript dari halaman admin, jadi model atau firmware berbeda bisa menghasilkan data kosong atau salah urutan kolom.
 
 ## Batasan
+- Tool tulis baru diuji dengan dry run (plan) dan mock lokal. Apply belum diuji di modem sungguhan.
 
 - Output tool berisi data live modem (IP, MAC, serial). Jangan tempel output asli ke issue atau chat publik.
 - **Hanya baca.** Belum mendukung tulis. Menambah tool tulis butuh rancangan dan verifikasi terpisah.
 - Belum ada tool untuk DMZ dan bridge mode (dikecualikan), serta akun SIP, TR-069, log, dan halaman yang memicu aksi.
-- Hanya baca. Tidak ada tool tulis di repo ini.
+- Tool baca (17) dan tool tulis UPnP (3). Tool tulis hanya UPnP; setelan lain belum ditambahkan.
 - Login web admin lewat script bisa ditolak modem. Kalau login gagal, server tidak mengulang, dan modem bisa mengunci sesi setelah beberapa kali gagal (cek di halaman admin modem).
 - Modem hanya mengizinkan satu sesi web. Setiap pemanggilan tool login lalu logout, sehingga sesi browser admin yang sedang terbuka bisa ikut keluar.
 - Kalau IPv4 WAN berada di rentang privat (misalnya 10.x atau 100.64.x.x), ISP memakai CGNAT. Port forwarding di modem tidak bisa menerima koneksi masuk dari internet.
