@@ -215,12 +215,184 @@ def ipv6_lan(c, cookie):
     }
 
 
+# ---------- READ TOOLS TAMBAHAN (WLAN, Ethernet, optik, DHCP, perangkat jaringan) ----------
+# Semua hanya membaca halaman/endpoint status. Tidak ada request tulis.
+# Nama parameter diambil dari definisi fungsi JS di halaman, bukan dari posisi tebakan.
+
+_INTMAX = 4294967296  # konstanta intMax di halaman ethinfo.asp
+
+
+def _named(src, cls, args):
+    m = re.search(r'function\s+' + cls + r'\s*\(([^)]*)\)', src)
+    names = [x.strip() for x in m.group(1).split(',')] if m else []
+    r = dict(zip(names, args))
+    if 'Domain' in r and 'domain' not in r:  # USERDevice memakai huruf besar
+        r['domain'] = r['Domain']
+    return r
+
+
+def _rows(src, cls):
+    rows = []
+    for a in _objects(src, cls):
+        r = _named(src, cls, a)
+        if r.get('domain'):
+            rows.append(r)
+    return rows
+
+
+def _last(d):
+    return d.split('.')[-1] if d else ''
+
+
+def _port_idx(d):
+    # contoh: InternetGatewayDevice.X_HW_DEBUG.AMP.LANPort.3.CommonConfig -> 3
+    p = d.split('.') if d else []
+    return p[-2] if len(p) >= 2 else ''
+
+
+def _clean(v):
+    return v.strip() if isinstance(v, str) else v
+
+
+def _int(x):
+    try:
+        return int(str(x).strip())
+    except Exception:
+        return 0
+
+
+def _post(c, path, cookie):
+    time.sleep(1)
+    c.request('POST', path, body=b'', headers={'Cookie': cookie, 'Content-Length': '0', **H})
+    return c.getresponse().read().decode('utf-8', 'ignore')
+
+
+def wlan_status(c, cookie):
+    src = _page(c, '/html/amp/wlaninfo/wlaninfo.asp', cookie)
+    radio_band = {}
+    for r in _rows(_page(c, '/html/amp/common/wlan_list.asp', cookie), 'stRadio'):
+        radio_band[_last(r.get('domain', ''))] = r.get('OperatingFrequencyBand', '')
+    out = []
+    for r in _rows(src, 'stWlan'):
+        radio = _last(r.get('LowerLayers', ''))
+        out.append({
+            'config': '.'.join(r['domain'].split('.')[-2:]),
+            'enabled': r.get('enable'),
+            'interface': r.get('name'),
+            'radio': radio,
+            'band': radio_band.get(radio, ''),
+            'ssid_is_set': bool(r.get('ssid')),  # nama SSID sengaja tidak ditampilkan
+            'ssid_hidden': r.get('wlHide'),
+            'channel': r.get('Channel'),
+            'standard': r.get('X_HW_Standard'),
+            'auth': r.get('WPAand11iAuth'),
+            'encryption': r.get('WPAand11iEncrypt'),
+            'tx_power': r.get('TransmitPower'),
+            'device_num': r.get('DeviceNum'),
+        })
+    assoc = [a for a in _rows(src, 'stAssociatedDevice')]
+    return {'wlan': out, 'associated_devices_count': len(assoc)}
+
+
+def _lan_counter(s, d):
+    g = lambda k: _int(s.get(k, 0))
+    if d == 'tx':
+        return g('txGoodBytes_H') * _INTMAX + g('txGoodBytes') + g('txBadBytes') + g('txBadBytes_H') * _INTMAX
+    return g('rxGoodBytes_H') * _INTMAX + g('rxGoodBytes') + g('rxBadBytes') + g('rxBadBytes_H') * _INTMAX
+
+
+def _lan_pkts(s, d):
+    return _int(s.get(d + 'Packets_H', 0)) * _INTMAX + _int(s.get(d + 'Packets', 0))
+
+
+def eth_port_status(c, cookie):
+    src = _page(c, '/html/amp/ethinfo/ethinfo.asp', cookie)
+    stats = {_port_idx(r['domain']): r for r in _rows(src, 'LANStats')}
+    ports = []
+    for r in _rows(src, 'GEInfo'):
+        idx = _port_idx(r['domain'])
+        s = stats.get(idx, {})
+        ports.append({
+            'port': idx,
+            'link': 'up' if _int(r.get('Status')) == 1 else 'down',
+            'speed_mbps': {0: 10, 1: 100, 2: 1000}.get(_int(r.get('Speed')), None),
+            'duplex': {0: 'half', 1: 'full'}.get(_int(r.get('Mode')), None),
+            'rx_bytes': _lan_counter(s, 'rx'), 'tx_bytes': _lan_counter(s, 'tx'),
+            'rx_packets': _lan_pkts(s, 'rx'), 'tx_packets': _lan_pkts(s, 'tx'),
+        })
+    wan = [{'bytes_received': _int(r.get('BytesReceived')), 'bytes_sent': _int(r.get('BytesSent')),
+            'packets_received': _int(r.get('PacketsReceived')), 'packets_sent': _int(r.get('PacketsSent'))}
+           for r in _rows(src, 'WanEthStats')]
+    return {'lan_ports': ports, 'wan_ethernet': wan}
+
+
+def optical_status(c, cookie):
+    src = _page(c, '/html/amp/opticinfo/opticinfo.asp', cookie)
+    o = (_rows(src, 'stOpticInfo') or [{}])[0]
+    olt = (_rows(src, 'stOLTOpticInfo') or [{}])[0]
+    return {
+        'ont': {'link_status': _clean(o.get('LinkStatus')), 'tx_power_dbm': _clean(o.get('transOpticPower')),
+                'rx_power_dbm': _clean(o.get('revOpticPower')), 'voltage': _clean(o.get('voltage')),
+                'temperature': _clean(o.get('temperature')), 'bias': _clean(o.get('bias')),
+                'vendor': _clean(o.get('VendorName'))},  # VendorSN sengaja tidak ditampilkan
+        'olt_side': {'budget_class': _clean(olt.get('BudgetClass')), 'tx_power': _clean(olt.get('TxPower'))},
+    }
+
+
+def dhcp_status(c, cookie):
+    src = _page(c, '/html/bbsp/dhcpinfo/dhcpinfo.asp', cookie)
+    main = (_rows(src, 'MainDhcpInfo') or [{}])[0]
+    clients = _rows(_post(c, '/html/bbsp/common/GetLanUserDhcpInfo.asp', cookie), 'DHCPInfo')
+    by_if, by_src = {}, {}
+    for r in clients:
+        k = r.get('interfacetype', '') or '?'
+        by_if[k] = by_if.get(k, 0) + 1
+        k2 = r.get('AddressSource', '') or '?'
+        by_src[k2] = by_src.get(k2, 0) + 1
+    return {
+        'dhcp_server_enabled': main.get('enable'),
+        'clients_total': len(clients),
+        'clients_by_interface': by_if,
+        'clients_by_address_source': by_src,
+        # alamat IP pool dan IP klien sengaja tidak ditampilkan; pool ada di modem_lan_ipv4
+    }
+
+
+def home_network(c, cookie):
+    devs = _rows(_post(c, '/html/bbsp/common/GetLanUserDevInfo.asp', cookie), 'USERDevice')
+    cnt = lambda key: {}
+    by_port, by_ptype, by_status = {}, {}, {}
+    for d in devs:
+        for store, key in [(by_port, d.get('Port', '')), (by_ptype, d.get('PortType', '')),
+                           (by_status, d.get('DevStatus', ''))]:
+            k = key or '?'
+            store[k] = store.get(k, 0) + 1
+    return {
+        'devices_total': len(devs),
+        'devices_online': by_status.get('Online', 0),
+        'by_port': by_port,
+        'by_port_type': by_ptype,
+        'by_status': by_status,
+        # nama host, MAC, dan IP perangkat sengaja tidak ditampilkan
+    }
+
+
+EXTRA_TOOLS = {
+    'modem_wlan_status': ('Status WLAN per radio: aktif, kanal, standar, keamanan, jumlah perangkat. Nama SSID tidak ditampilkan (read-only).', wlan_status),
+    'modem_eth_port_status': ('Status port Ethernet LAN (link, kecepatan, duplex, byte dan paket) dan WAN Ethernet (read-only).', eth_port_status),
+    'modem_optical_info': ('Status optik ONT: tegangan, suhu, bias, daya TX dan RX (dBm), dan ringkasan sisi OLT (read-only).', optical_status),
+    'modem_dhcp_status': ('Status DHCP server dan jumlah klien per antarmuka (read-only). IP klien tidak ditampilkan.', dhcp_status),
+    'modem_home_network': ('Ringkasan perangkat di jaringan rumah/toko: jumlah total, online, per port (read-only). Nama dan MAC tidak ditampilkan.', home_network),
+}
+
+
 TOOLS = {
     'modem_wan_status': ('Status WAN IPv4 dan IPv6 modem (read-only).', wan_status),
     'modem_device_info': ('Info perangkat ONT: tipe, serial, versi software, status registrasi (read-only).', device_info),
     'modem_lan_ipv4': ('IP interface LAN dan konfigurasi DHCP server IPv4 (read-only).', lan_ipv4),
     'modem_ipv6_lan': ('Konfigurasi IPv6 LAN: prefix, DHCPv6, ULA (read-only).', ipv6_lan),
 }
+TOOLS.update(EXTRA_TOOLS)
 
 
 def handle(msg):

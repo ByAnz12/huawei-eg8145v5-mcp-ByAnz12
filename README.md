@@ -15,18 +15,24 @@ Dipakai untuk memantau modem GPON ONT dari asisten AI/MCP client, tanpa membuka 
 | `modem_device_info` | Tipe perangkat, serial, versi hardware/software, status registrasi ONT |
 | `modem_lan_ipv4` | IP interface LAN dan konfigurasi DHCP server IPv4 |
 | `modem_ipv6_lan` | Konfigurasi IPv6 LAN: prefix LAN, DHCPv6 server, ULA |
+| `modem_wlan_status` | Status WLAN per radio: aktif, kanal, standar, keamanan, jumlah perangkat. Nama SSID tidak ditampilkan |
+| `modem_eth_port_status` | Status port Ethernet LAN (link, kecepatan, duplex, byte dan paket) dan WAN Ethernet |
+| `modem_optical_info` | Status optik ONT: tegangan, suhu, bias, daya TX dan RX (dBm) |
+| `modem_dhcp_status` | Status DHCP server dan jumlah klien per antarmuka. IP klien tidak ditampilkan |
+| `modem_home_network` | Ringkasan perangkat yang terhubung (total, online, per port). Nama, MAC, dan IP tidak ditampilkan |
 
 Sumber data: /html/bbsp/common/wan_list.asp?1603 (IPv4) dan /html/bbsp/common/wanipv6state.asp (IPv6). Device info dan LAN dibaca dari halaman web admin yang sama.
 
 ## Status pengujian
 
-- Diuji pada firmware **V5R020C10S130** dengan keempat tool di atas, dan menghasilkan nilai nyata.
+- Diuji pada firmware **V5R020C10S130** dengan semua tool baca di atas, dan menghasilkan nilai nyata (uji live).
 - Firmware lain belum diuji. Parser membaca objek JavaScript dari halaman admin, jadi model atau firmware berbeda bisa menghasilkan data kosong atau salah urutan kolom.
 
 ## Batasan
 
+- Output tool berisi data live modem (IP, MAC, serial). Jangan tempel output asli ke issue atau chat publik.
 - **Hanya baca.** Belum mendukung tulis. Menambah tool tulis butuh rancangan dan verifikasi terpisah.
-- Belum mencakup status optik, DMZ, tabel routing, dan counter Ethernet.
+- Belum mencakup DMZ, tabel routing, dan port mapping (hanya baca).
 - Login web admin lewat script bisa ditolak modem. Kalau login gagal, server tidak mengulang, dan modem bisa mengunci sesi setelah beberapa kali gagal (cek di halaman admin modem).
 - Modem hanya mengizinkan satu sesi web. Setiap pemanggilan tool login lalu logout, sehingga sesi browser admin yang sedang terbuka bisa ikut keluar.
 - Kalau IPv4 WAN berada di rentang privat (misalnya 10.x atau 100.64.x.x), ISP memakai CGNAT. Port forwarding di modem tidak bisa menerima koneksi masuk dari internet.
