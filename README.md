@@ -2,9 +2,13 @@
 
 MCP server untuk modem Huawei **EG8145V5** (GPON ONT, Biznet) lewat web admin. Dipakai untuk membaca status modem dari asisten AI atau MCP client, tanpa membuka browser.
 
-![Foto modem Huawei EG8145V5](docs/images/modem-eg8145v5.jpg)
+![Foto produk Huawei EG8145V5](docs/images/product-eg8145v5-1.jpg)
 
-![Menu admin modem Huawei EG8145V5 (informasi sensitif disamarkan)](docs/images/menu-admin-eg8145v5.png)
+![Foto produk Huawei EG8145V5 (2)](docs/images/product-eg8145v5-2.jpg)
+![Foto produk Huawei EG8145V5 (3)](docs/images/product-eg8145v5-3.jpg)
+![Foto produk Huawei EG8145V5 (4)](docs/images/product-eg8145v5-4.jpg)
+
+*Foto produk EG8145V5 diambil dari halaman produk resmi Huawei Enterprise (e.huawei.com). Hanya untuk referensi, bukan milik repo ini.*
 
 ## Deskripsi modem
 
