@@ -568,8 +568,8 @@ def upnp_plan(args):
     if before['main'] == new and before['slv'] == new:
         return {'status': 'tidak_ada_perubahan', 'pesan': 'UPnP sudah ' + _fmt_state(new) + '. Tidak ada plan dibuat.'}
     plan_id = _secrets.token_hex(4)
-    c1 = 'SETUJU-UPNP-' + new
-    c2 = 'SETUJU-RISIKO-UPNP-' + new + '-' + plan_id.upper()
+    c1 = 'OK-' + plan_id[:4].upper()
+    c2 = 'YAKIN-' + plan_id[:4].upper()
     _wsave({'tool': 'upnp', 'plan_id': plan_id, 'enable': new, 'before': before, 'created': time.time(),
             'stage': 'planned', 'c1': c1, 'c2': c2, 'used': False})
     notes = []
@@ -597,7 +597,7 @@ def upnp_confirm1(args):
     err = _check_plan(st, str(args.get('plan_id', '')), 'planned')
     if err:
         return {'status': 'error', 'pesan': err}
-    if str(args.get('confirm1', '')).strip() != st['c1']:
+    if str(args.get('confirm1', '')).strip().upper() != st['c1']:
         return {'status': 'error', 'pesan': 'konfirmasi 1 tidak cocok. Plan tetap menunggu.'}
     st['stage'] = 'c1_ok'
     _wsave(st)
@@ -616,9 +616,9 @@ def upnp_apply(args):
     err = _check_plan(st, pid, 'c1_ok')
     if err:
         return {'status': 'error', 'pesan': err}
-    if str(args.get('confirm1', '')).strip() != st['c1']:
+    if str(args.get('confirm1', '')).strip().upper() != st['c1']:
         return {'status': 'error', 'pesan': 'konfirmasi 1 tidak cocok. Apply ditolak.'}
-    if str(args.get('confirm2', '')).strip() != st['c2']:
+    if str(args.get('confirm2', '')).strip().upper() != st['c2']:
         return {'status': 'error', 'pesan': 'konfirmasi 2 tidak cocok. Apply ditolak.'}
     # tandai dipakai sebelum kirim apa pun ke modem: plan ini hanya boleh sekali
     st['used'] = True; st['stage'] = 'dipakai'
@@ -665,7 +665,7 @@ def _fmt_state(v):
 
 
 _ENABLE_SCHEMA = {'type': 'object', 'properties': {'enable': {'type': 'integer', 'enum': [0, 1]}}, 'required': ['enable']}
-_CONF1_SCHEMA = {'type': 'object', 'properties': {'plan_id': {'type': 'string'}, 'confirm1': {'type': 'string'}}, 'required': ['plan_id', 'confirm1']}
+_CONF1_SCHEMA = {'type': 'object', 'properties': {'plan_id': {'type': 'string'}, 'confirm1': {'type': 'string', 'description': 'OK-<4 karakter plan>'}}, 'required': ['plan_id', 'confirm1']}
 _APPLY_SCHEMA = {'type': 'object', 'properties': {'plan_id': {'type': 'string'}, 'confirm1': {'type': 'string'}, 'confirm2': {'type': 'string'}}, 'required': ['plan_id', 'confirm1', 'confirm2']}
 
 WRITE_TOOLS = {
@@ -674,6 +674,133 @@ WRITE_TOOLS = {
     'modem_upnp_apply': ('APPLY UPnP. Hanya jalan dengan konfirmasi 1 dan konfirmasi 2 yang cocok dengan plan terakhir. Plan sekali pakai.', upnp_apply, _APPLY_SCHEMA),
 }
 
+
+
+# ---------- TOOL RESTART (reboot modem): plan -> OK-<4> -> YAKIN-<4> -> apply ----------
+# Endpoint: halaman System Tools > Restart (html/ssmp/reset/reset.asp), tombol Reboot.
+# Ditemukan dari fungsi Reboot() di halaman; sama di EG8145V5 dan EG8041V5.
+RESTART_URL = ('/set.cgi?x=InternetGatewayDevice.X_HW_DEBUG.SMP.DM.ResetBoard'
+               '&RequestFile=html/ssmp/reset/reset.asp')
+
+WARN_RESTART = [
+    "Dampak: SEMUA internet di rumah/toko ini akan putus sekitar beberapa menit sampai modem selesai boot dan PPPoE tersambung lagi.",
+    "IP WAN bisa berubah setelah reconnect (dinamis dan CGNAT). Layanan yang bergantung pada IP tertentu bisa terganggu.",
+    "Sesi web admin modem akan terputus. Modem hanya mengizinkan SATU sesi web.",
+    "TIDAK ADA ROLLBACK. Reboot tidak bisa dibatalkan. Pastikan tidak ada pekerjaan penting yang sedang berjalan (misalnya transaksi online atau panggilan).",
+    "Jika respon terputus setelah kirim, itu bisa normal karena modem sedang reboot. JANGAN kirim ulang. Tunggu beberapa menit, lalu cek dengan modem_device_info.",
+    "Satu restart per apply. Setelah apply, plan ini tidak bisa dipakai lagi.",
+]
+
+
+def _rs_read(c, ck):
+    info = device_info(c, ck)
+    rp = _page(c, '/html/ssmp/reset/reset.asp', ck)
+    tk = re.search(r'name="onttoken"[^>]*?value="([^"]+)"', rp)
+    return {'ont_registration_status': info.get('ont_registration_status', ''),
+            'software_version': info.get('software_version', ''), 'token_ok': bool(tk)}
+
+
+def restart_plan(args):
+    st = _session_run(_rs_read)
+    if not st.get('token_ok'):
+        return {'status': 'error', 'pesan': 'halaman Restart tidak terbaca dengan format yang dikenal. Tidak ada plan.'}
+    plan_id = _secrets.token_hex(4)
+    c1 = 'OK-' + plan_id[:4].upper()
+    c2 = 'YAKIN-' + plan_id[:4].upper()
+    _wsave_kind('restart', {'tool': 'restart', 'plan_id': plan_id, 'created': time.time(),
+                            'stage': 'planned', 'c1': c1, 'c2': c2, 'used': False})
+    return {
+        'status': 'plan', 'tool_apply': 'modem_restart_apply', 'plan_id': plan_id,
+        'aksi': 'Reboot (restart) modem',
+        'status_sekarang': {'ont_registration': st.get('ont_registration_status', ''),
+                            'software': st.get('software_version', '')},
+        'risiko': 'sedang',
+        'rollback': 'TIDAK ADA. Reboot tidak bisa dibatalkan.',
+        'warning': WARN_RESTART,
+        'konfirmasi_1': c1,
+        'langkah_berikutnya': 'Setujui isi plan dengan mengirim modem_restart_confirm1(plan_id, confirm1=' + c1 + '). Konfirmasi 2 baru muncul setelah itu.',
+        'berlaku_detik': WRITE_TTL_S,
+    }
+
+
+def restart_confirm1(args):
+    st = _wload_kind('restart')
+    err = _check_plan(st, str(args.get('plan_id', '')), 'planned')
+    if err:
+        return {'status': 'error', 'pesan': err}
+    if str(args.get('confirm1', '')).strip().upper() != st['c1']:
+        return {'status': 'error', 'pesan': 'konfirmasi 1 tidak cocok. Plan tetap menunggu.'}
+    st['stage'] = 'c1_ok'
+    _wsave_kind('restart', st)
+    return {'status': 'konfirmasi_1_diterima', 'warning': WARN_RESTART,
+            'konfirmasi_2': st['c2'],
+            'langkah_berikutnya': 'Apply hanya jalan jika Anda mengirim modem_restart_apply(plan_id, confirm1, confirm2=' + st['c2'] + ').'}
+
+
+def restart_apply(args):
+    st = _wload_kind('restart')
+    pid = str(args.get('plan_id', ''))
+    err = _check_plan(st, pid, 'c1_ok')
+    if err:
+        return {'status': 'error', 'pesan': err}
+    if str(args.get('confirm1', '')).strip().upper() != st['c1']:
+        return {'status': 'error', 'pesan': 'konfirmasi 1 tidak cocok. Apply ditolak.'}
+    if str(args.get('confirm2', '')).strip().upper() != st['c2']:
+        return {'status': 'error', 'pesan': 'konfirmasi 2 tidak cocok. Apply ditolak.'}
+    st['used'] = True; st['stage'] = 'dipakai'
+    _wsave_kind('restart', st)
+
+    def send(c, ck):
+        rp = _page(c, '/html/ssmp/reset/reset.asp', ck)
+        tk = re.search(r'name="onttoken"[^>]*?value="([^"]+)"', rp)
+        if not tk:
+            raise RuntimeError('token tidak ditemukan di halaman Restart')
+        body = urllib.parse.urlencode([('x.X_HW_Token', tk.group(1))])
+        time.sleep(1)
+        c.request('POST', RESTART_URL, body=body, headers={
+            'Content-Type': 'application/x-www-form-urlencoded', 'Cookie': ck,
+            'Content-Length': str(len(body)), **H})
+        r = c.getresponse(); r.read()
+        return {'http_status': r.status}
+
+    try:
+        kirim = _session_run(send)
+        return {'plan_id': pid, 'status': 'terkirim',
+                'kirim': kirim,
+                'pesan': 'Perintah reboot terkirim. Modem akan restart dan internet putus sementara. Cek kembali dengan modem_device_info dalam beberapa menit.'}
+    except Exception as e:
+        return {'plan_id': pid, 'status': 'tidak_pasti',
+                'pesan': 'Respon tidak lengkap: ' + str(e)[:120] + '. Ini bisa normal karena modem reboot. JANGAN kirim ulang. Tunggu beberapa menit, lalu cek dengan modem_device_info.'}
+
+
+def _wpath_kind(kind):
+    d = os.path.expanduser(os.environ.get('HUAWEI_MODEM_STATE_DIR', '~/.cache/huawei-modem-mcp'))
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    return os.path.join(d, kind + '_plan_' + MODEL + '.json')
+
+
+def _wsave_kind(kind, st):
+    p = _wpath_kind(kind); tmp = p + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump(st, f)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, p)
+
+
+def _wload_kind(kind):
+    p = _wpath_kind(kind)
+    if not os.path.exists(p):
+        return None
+    with open(p, encoding='utf-8') as f:
+        return json.load(f)
+
+
+_EMPTY_SCHEMA = {'type': 'object', 'properties': {}}
+WRITE_TOOLS.update({
+    'modem_restart_plan': ('PLAN restart (reboot) modem: baca status, tampilkan dampak, warning, dan bahwa TIDAK ADA rollback. Tidak mengirim perintah reboot.', restart_plan, _EMPTY_SCHEMA),
+    'modem_restart_confirm1': ('Konfirmasi 1 untuk plan restart: frasa OK-<4 karakter plan>. Mengembalikan warning dan konfirmasi 2. Tidak mengirim perintah reboot.', restart_confirm1, _CONF1_SCHEMA),
+    'modem_restart_apply': ('APPLY restart (reboot) modem. Hanya jalan dengan OK-<4> dan YAKIN-<4> yang cocok dengan plan terakhir. Sekali pakai.', restart_apply, _APPLY_SCHEMA),
+})
 
 def handle(msg):
     method = msg.get('method')

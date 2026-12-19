@@ -1,13 +1,16 @@
 # huawei-eg8145v5-mcp-ByAnz12
 
-MCP read-only untuk modem Huawei EG8145V5 (GPON ONT) via web admin: status WAN, IPv6, device info.
+MCP server untuk modem Huawei **EG8145V5** (GPON ONT, Biznet) lewat web admin. Dipakai untuk membaca status modem dari asisten AI atau MCP client, tanpa membuka browser.
 
-MCP server (stdio, Python stdlib) yang membaca status modem Huawei **EG8145V5** lewat halaman web admin.
-Dipakai untuk memantau modem GPON ONT dari asisten AI/MCP client, tanpa membuka browser.
+![Foto modem Huawei EG8145V5](docs/images/modem-eg8145v5.jpg)
 
-> **Read-only.** Server ini hanya membaca. Tidak ada tool untuk menulis, mengubah, atau menerapkan konfigurasi (tidak ada UPnP, DMZ, port mapping, atau setting WAN/IPv6).
+![Menu admin modem Huawei EG8145V5 (informasi sensitif disamarkan)](docs/images/menu-admin-eg8145v5.png)
 
-## Tool yang tersedia
+## Deskripsi modem
+
+Huawei EG8145V5 adalah GPON ONT (EchoLife) dengan 4 port LAN, dua radio Wi-Fi, dan web admin untuk status WAN, IPv6, WLAN, DHCP, dan optik. Firmware yang diuji: `V5R020C10S130`.
+
+## Tool baca (read-only)
 
 | Tool | Isi |
 |---|---|
@@ -28,39 +31,63 @@ Dipakai untuk memantau modem GPON ONT dari asisten AI/MCP client, tanpa membuka 
 | `modem_dhcp_static_status` | Jumlah reservasi DHCP static dan yang aktif (IP/MAC tidak ditampilkan) |
 | `modem_static_route_status` | Jumlah route statis per interface (alamat tujuan tidak ditampilkan) |
 | `modem_dns_status` | Status konfigurasi DNS (alamat DNS tidak ditampilkan) |
-| `modem_upnp_plan` | **Tulis (plan):** baca nilai UPnP sekarang, tampilkan perubahan, risiko, warning, dan rollback. Tidak menulis ke modem |
-| `modem_upnp_confirm1` | **Tulis (konfirmasi 1):** setuju dengan isi plan persis. Mengembalikan warning dan konfirmasi 2 |
-| `modem_upnp_apply` | **Tulis (apply):** hanya jalan dengan konfirmasi 1 dan konfirmasi 2 yang cocok dengan plan terakhir. Plan sekali pakai |
 
-Sumber data: /html/bbsp/common/wan_list.asp?1603 (IPv4) dan /html/bbsp/common/wanipv6state.asp (IPv6). Device info dan LAN dibaca dari halaman web admin yang sama.
+Peta menu lengkap (halaman, tool, dan status baca): [docs/menu-map.md](docs/menu-map.md).
 
-Peta menu lengkap (halaman, tool yang sudah ada, dan status baca): [docs/menu-map.md](docs/menu-map.md).
+## Tool tulis: UPnP
 
-## Tool tulis: peringatan penting
+Ada tiga tool untuk mengubah UPnP (dua flag: `X_HW_MainUPnP` dan `X_HW_SlvUPnP`):
 
-Tool tulis UPnP ada di repo ini, tapi:
-- **Modem hanya mengizinkan satu sesi web.** Jangan buka halaman admin modem di browser saat apply.
-- Setiap apply memerlukan **dua konfirmasi berurutan**: (1) setuju dengan isi plan, lalu (2) setuju dengan warning. Plan lama tidak bisa dipakai lagi setelah apply.
-- Tool ini hanya menyentuh flag UPnP (MainUPnP dan SlvUPnP). WAN PPPoE/VLAN, IPv6 WAN, TR-069, ONT/OLT, DMZ, dan bridge mode **tidak** disentuh.
-- Jika apply mengembalikan "Remote end closed connection", **jangan kirim ulang**. Cek log modem (Config-Log, `Type:Set`) dulu.
-- Gunakan tool tulis hanya setelah Anda membaca plan dan menyetujuinya. Jangan menjalankan apply tanpa membaca plan.
-- Rollback: buat plan baru dengan nilai lama, lalu dua konfirmasi baru.
+| Tool | Fungsi |
+|---|---|
+| `modem_upnp_plan` | Baca nilai sekarang, tampilkan perubahan, risiko, warning, dan rollback. **Tidak menulis.** |
+| `modem_upnp_confirm1` | Konfirmasi 1: frasa `OK-<4 karakter plan>` (contoh `OK-8410`). Mengembalikan warning dan konfirmasi 2. **Tidak menulis.** |
+| `modem_upnp_apply` | Apply: butuh `confirm1` dan `confirm2` (frasa `YAKIN-<4 karakter plan>`) yang cocok dengan plan terakhir. |
 
-## Status pengujian
+Aturan tool tulis:
+- Tidak ada perubahan tanpa **plan** lebih dulu.
+- Apply butuh **dua konfirmasi berurutan**. Konfirmasi 2 hanya muncul setelah konfirmasi 1 diterima.
+- Plan **sekali pakai** dan kedaluwarsa dalam 10 menit.
+- Setiap plan menampilkan **warning**. Baca dulu sebelum mengonfirmasi.
+- Setelah apply, server membaca ulang nilai modem dan membandingkannya dengan target.
+- Hanya satu perubahan per apply. WAN PPPoE/VLAN, IPv6 WAN, TR-069, ONT/OLT, DMZ, dan bridge mode tidak disentuh.
 
-- Diuji pada firmware **V5R020C10S130** dengan semua tool baca di atas, dan menghasilkan nilai nyata (uji live).
-- Firmware lain belum diuji. Parser membaca objek JavaScript dari halaman admin, jadi model atau firmware berbeda bisa menghasilkan data kosong atau salah urutan kolom.
+## Tool tulis: restart (reboot) modem
 
-## Batasan
-- Tool tulis baru diuji dengan dry run (plan) dan mock lokal. Apply belum diuji di modem sungguhan.
+| Tool | Fungsi |
+|---|---|
+| `modem_restart_plan` | Baca status ONT sekarang, tampilkan dampak, warning, dan bahwa **tidak ada rollback**. **Tidak mengirim reboot.** |
+| `modem_restart_confirm1` | Konfirmasi 1: frasa `OK-<4 karakter plan>`. Mengembalikan warning dan konfirmasi 2. **Tidak mengirim reboot.** |
+| `modem_restart_apply` | Apply: butuh `confirm1` dan `confirm2` (frasa `YAKIN-<4 karakter plan>`). Mengirim perintah reboot. |
 
+Restart memutus internet seluruh rumah atau toko selama beberapa menit dan memutus sesi web admin. Tidak bisa dibatalkan. Setelah apply, respon yang terputus bisa normal, jadi jangan kirim ulang. Tunggu beberapa menit, lalu cek dengan `modem_device_info`.
+
+## Kebutuhan secrets
+
+Kredensial web admin tidak disimpan di kode. Server membacanya dari file lokal:
+
+- Lokasi default: `~/.config/huawei-modem-mcp/secrets.yaml` (bisa diganti lewat `HUAWEI_MODEM_SECRETS`).
+- Isi: `MODEM_USER` dan `MODEM_PASSWORD`. Contoh ada di `secrets.example.yaml`.
+- Izin file harus `600`. Server menolak jalan kalau izinnya lebih longgar.
+- Jangan commit file hasil salinan. `.gitignore` sudah mengabaikannya.
+
+Variabel lain:
+
+| Nama | Wajib | Default | Keterangan |
+|---|---|---|---|
+| `HUAWEI_MODEM_HOST` | ya | (kosong) | Alamat IP web admin modem |
+| `HUAWEI_MODEM_SECRETS` | tidak | `~/.config/huawei-modem-mcp/secrets.yaml` | Lokasi file kredensial |
+| `HUAWEI_MODEM_PORT` | tidak | `80` | Port web admin |
+| `HUAWEI_MODEM_STATE_DIR` | tidak | `~/.cache/huawei-modem-mcp` | Tempat menyimpan plan tulis (izin 600) |
+
+## Batasan dan peringatan
+
+- Modem hanya mengizinkan **satu sesi web**. Setiap pemanggilan tool login lalu logout, sehingga sesi browser admin yang sedang terbuka bisa ikut keluar. Jangan buka admin modem di browser saat apply.
+- Login lewat script bisa ditolak modem. Kalau login gagal, server tidak mengulang, karena modem mengunci sesi setelah beberapa kali gagal.
+- Jika IPv4 WAN berada di rentang privat (misalnya 10.x atau 100.64.x.x), ISP memakai CGNAT. Port forwarding di modem tidak bisa menerima koneksi masuk dari internet.
 - Output tool berisi data live modem (IP, MAC, serial). Jangan tempel output asli ke issue atau chat publik.
-- **Hanya baca.** Belum mendukung tulis. Menambah tool tulis butuh rancangan dan verifikasi terpisah.
-- Belum ada tool untuk DMZ dan bridge mode (dikecualikan), serta akun SIP, TR-069, log, dan halaman yang memicu aksi.
-- Tool baca (17) dan tool tulis UPnP (3). Tool tulis hanya UPnP; setelan lain belum ditambahkan.
-- Login web admin lewat script bisa ditolak modem. Kalau login gagal, server tidak mengulang, dan modem bisa mengunci sesi setelah beberapa kali gagal (cek di halaman admin modem).
-- Modem hanya mengizinkan satu sesi web. Setiap pemanggilan tool login lalu logout, sehingga sesi browser admin yang sedang terbuka bisa ikut keluar.
-- Kalau IPv4 WAN berada di rentang privat (misalnya 10.x atau 100.64.x.x), ISP memakai CGNAT. Port forwarding di modem tidak bisa menerima koneksi masuk dari internet.
+- Jika apply mengembalikan "Remote end closed connection", jangan kirim ulang. Cek log modem (Config-Log, `Type:Set`) dulu.
+- Gunakan tool tulis hanya setelah membaca plan dan menyetujuinya.
 
 ## Persyaratan
 
@@ -81,8 +108,7 @@ Tool tulis UPnP ada di repo ini, tapi:
 
    Isi `MODEM_USER` dan `MODEM_PASSWORD` dengan editor teks. Jangan menaruh nilainya di perintah shell, karena akan tersimpan di riwayat.
 
-3. Server membaca file itu dan menolak jalan kalau izinnya lebih terbuka dari 600.
-4. Atur alamat modem. Salin `launch.example.sh` lalu ubah `HUAWEI_MODEM_HOST` sesuai alamat modem Anda.
+3. Atur alamat modem. Salin `launch.example.sh`, lalu ubah `HUAWEI_MODEM_HOST` sesuai alamat modem Anda.
 
 ## Uji manual (stdio)
 
@@ -90,11 +116,9 @@ Tool tulis UPnP ada di repo ini, tapi:
 printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | HUAWEI_MODEM_HOST=<ip-modem> python3 server.py
 ```
 
-Untuk memanggil satu tool, kirim `tools/call` dengan `name` salah satu tool di atas. Setiap pemanggilan melakukan login satu kali.
+Untuk memanggil satu tool, kirim `tools/call` dengan `name` salah satu tool. Setiap pemanggilan melakukan login satu kali.
 
 ## Mendaftarkan ke MCP client
-
-Contoh untuk MCP client yang menjalankan server lewat perintah (`command`):
 
 ```yaml
 mcp_servers:
@@ -103,14 +127,13 @@ mcp_servers:
     enabled: true
 ```
 
-`launch.sh` harus mengekspor `HUAWEI_MODEM_HOST` lalu menjalankan `python3 /path/to/server.py`. Setelah perubahan konfigurasi, restart gateway/client MCP agar tool muncul.
+`launch.sh` harus mengekspor `HUAWEI_MODEM_HOST` lalu menjalankan `python3 /path/to/server.py`. Setelah perubahan konfigurasi, restart gateway atau client MCP agar tool muncul.
 
-## Variabel lingkungan
+## Status pengujian
 
-| Nama | Wajib | Default | Keterangan |
-|---|---|---|---|
-| `HUAWEI_MODEM_HOST` | ya | (kosong) | Alamat IP web admin modem |
-| `HUAWEI_MODEM_SECRETS` | tidak | `~/.config/huawei-modem-mcp/secrets.yaml` | Lokasi file kredensial |
+- Diuji live pada firmware `V5R020C10S130`: semua tool baca menghasilkan nilai nyata.
+- Tool tulis UPnP diuji lewat plan dan mock lokal. Apply pernah dijalankan sekali pada modem toko dengan dua konfirmasi dan dibaca ulang.
+- Firmware lain belum diuji. Parser membaca objek JavaScript dari halaman admin, jadi model atau firmware berbeda bisa menghasilkan data kosong atau salah urutan kolom.
 
 ## Lisensi
 
