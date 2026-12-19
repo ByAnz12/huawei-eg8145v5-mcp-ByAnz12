@@ -11,17 +11,27 @@ Dipakai untuk memantau modem GPON ONT dari asisten AI/MCP client, tanpa membuka 
 
 | Tool | Isi |
 |---|---|
-| `modem_wan_status` | Status WAN IPv4 (PPPoE/DHCP): nama WAN, status link, IPv4, gateway, DNS. Status WAN IPv6: koneksi, alamat global, prefix delegation |
-| `modem_device_info` | Tipe perangkat, serial, versi hardware/software, status registrasi ONT |
-| `modem_lan_ipv4` | IP interface LAN dan konfigurasi DHCP server IPv4 |
-| `modem_ipv6_lan` | Konfigurasi IPv6 LAN: prefix LAN, DHCPv6 server, ULA |
-| `modem_wlan_status` | Status WLAN per radio: aktif, kanal, standar, keamanan, jumlah perangkat. Nama SSID tidak ditampilkan |
-| `modem_eth_port_status` | Status port Ethernet LAN (link, kecepatan, duplex, byte dan paket) dan WAN Ethernet |
-| `modem_optical_info` | Status optik ONT: tegangan, suhu, bias, daya TX dan RX (dBm) |
-| `modem_dhcp_status` | Status DHCP server dan jumlah klien per antarmuka. IP klien tidak ditampilkan |
-| `modem_home_network` | Ringkasan perangkat yang terhubung (total, online, per port). Nama, MAC, dan IP tidak ditampilkan |
+| `modem_wan_status` | Status WAN IPv4 dan IPv6, prefix delegasi |
+| `modem_device_info` | Tipe, versi software, status registrasi ONT |
+| `modem_lan_ipv4` | Interface LAN dan DHCP server IPv4 |
+| `modem_ipv6_lan` | Prefix IPv6 LAN, DHCPv6, ULA |
+| `modem_wlan_status` | Status WLAN per radio (SSID tidak ditampilkan) |
+| `modem_eth_port_status` | Link, kecepatan, byte dan paket per port |
+| `modem_optical_info` | Tegangan, suhu, bias, daya TX/RX optik |
+| `modem_dhcp_status` | Status DHCP dan jumlah klien per interface |
+| `modem_home_network` | Ringkasan perangkat terhubung (nama, MAC, IP tidak ditampilkan) |
+| `modem_dhcpv6_status` | Jumlah lease DHCPv6 (alamat tidak ditampilkan) |
+| `modem_route_status` | Ringkasan tabel routing per protokol/interface |
+| `modem_ntp_status` | Status NTP dan zona waktu |
+| `modem_alg_status` | Status ALG (FTP, SIP, PPTP, dll.) |
+| `modem_port_trigger_status` | Jumlah port trigger dan yang aktif (nomor port tidak ditampilkan) |
+| `modem_dhcp_static_status` | Jumlah reservasi DHCP static dan yang aktif (IP/MAC tidak ditampilkan) |
+| `modem_static_route_status` | Jumlah route statis per interface (alamat tujuan tidak ditampilkan) |
+| `modem_dns_status` | Status konfigurasi DNS (alamat DNS tidak ditampilkan) |
 
 Sumber data: /html/bbsp/common/wan_list.asp?1603 (IPv4) dan /html/bbsp/common/wanipv6state.asp (IPv6). Device info dan LAN dibaca dari halaman web admin yang sama.
+
+Peta menu lengkap (halaman, tool yang sudah ada, dan status baca): [docs/menu-map.md](docs/menu-map.md).
 
 ## Status pengujian
 
@@ -32,7 +42,8 @@ Sumber data: /html/bbsp/common/wan_list.asp?1603 (IPv4) dan /html/bbsp/common/wa
 
 - Output tool berisi data live modem (IP, MAC, serial). Jangan tempel output asli ke issue atau chat publik.
 - **Hanya baca.** Belum mendukung tulis. Menambah tool tulis butuh rancangan dan verifikasi terpisah.
-- Belum mencakup DMZ, tabel routing, dan port mapping (hanya baca).
+- Belum ada tool untuk DMZ dan bridge mode (dikecualikan), serta akun SIP, TR-069, log, dan halaman yang memicu aksi.
+- Hanya baca. Tidak ada tool tulis di repo ini.
 - Login web admin lewat script bisa ditolak modem. Kalau login gagal, server tidak mengulang, dan modem bisa mengunci sesi setelah beberapa kali gagal (cek di halaman admin modem).
 - Modem hanya mengizinkan satu sesi web. Setiap pemanggilan tool login lalu logout, sehingga sesi browser admin yang sedang terbuka bisa ikut keluar.
 - Kalau IPv4 WAN berada di rentang privat (misalnya 10.x atau 100.64.x.x), ISP memakai CGNAT. Port forwarding di modem tidak bisa menerima koneksi masuk dari internet.

@@ -392,7 +392,98 @@ TOOLS = {
     'modem_lan_ipv4': ('IP interface LAN dan konfigurasi DHCP server IPv4 (read-only).', lan_ipv4),
     'modem_ipv6_lan': ('Konfigurasi IPv6 LAN: prefix, DHCPv6, ULA (read-only).', ipv6_lan),
 }
+
+# ---------- READ TOOLS TAMBAHAN (menu lain: DHCPv6, route, NTP, ALG, port trigger, DHCP static, route statis, DNS) ----------
+# Hanya ringkasan: jumlah, status enable, nama interface. IP, MAC, nomor port, dan kredensial tidak ditampilkan.
+
+
+def _valid_rows(src, cls, key='domain'):
+    return [r for r in _rows(src, cls) if r.get(key)]
+
+
+def dhcpv6_status(c, cookie):
+    src = _page(c, '/html/bbsp/dhcpv6info/dhcpv6info.asp', cookie)
+    leases = [r for r in _valid_rows(src, 'DhcpInfoClass') if r.get('IPAddress')]
+    host = (_valid_rows(src, 'DhcpHostClass') or [{}])[0]
+    pool = (_valid_rows(src, 'DhcpPoolClass') or [{}])[0]
+    return {
+        'dhcpv6_leases_count': len(leases),
+        'host_entries': host.get('HostNumberOfEntries', ''),
+        'pool_prefix_name': pool.get('Prefix', ''),  # nama prefix, bukan nilai prefix
+    }
+
+
+def route_status(c, cookie):
+    src = _page(c, '/html/bbsp/routeinfo/routeinfo.asp', cookie)
+    routes = _valid_rows(src, 'RouteInfo', key='Domain')
+    by_proto, by_if = {}, {}
+    for r in routes:
+        p = r.get('Protocol', '') or '?'; i = r.get('Interface', '') or '?'
+        by_proto[p] = by_proto.get(p, 0) + 1
+        by_if[i] = by_if.get(i, 0) + 1
+    default_route = any(r.get('DestIPAddress') in ('0.0.0.0', '') and r.get('DestSubnetMask') in ('0.0.0.0', '') for r in routes)
+    return {'routes_total': len(routes), 'by_protocol': by_proto, 'by_interface': by_if,
+            'has_ipv4_default_route': default_route}
+
+
+def ntp_status(c, cookie):
+    src = _page(c, '/html/ssmp/sntp/sntp.asp', cookie)
+    t = (_valid_rows(src, 'stTimeInfo') or [{}])[0]
+    servers = [x for x in (t.get('ntp1'), t.get('ntp2'), t.get('ntp3'), t.get('ntp4')) if x]
+    return {'enabled': t.get('Enable', ''), 'time_zone': t.get('Zone', ''), 'zone_name': t.get('ZoneName', ''),
+            'sync_interval_s': t.get('SynInterval', ''), 'wan_name': t.get('WanName', ''),
+            'ntp_server_count': len(servers), 'ntp_servers': servers}
+
+
+def alg_status(c, cookie):
+    src = _page(c, '/html/bbsp/alg/alg.asp', cookie)
+    a = (_valid_rows(src, 'stAlg') or [{}])[0]
+    flags = ['FTPEnable', 'TFTPEnable', 'H323Enable', 'PptpEnable', 'L2TPForward', 'IPSecForward',
+             'SipEnable', 'RTSPEnable', 'RTCPEnable']
+    return {k: a.get(k, '') for k in flags}
+
+
+def port_trigger_status(c, cookie):
+    src = _page(c, '/html/bbsp/porttrigger/porttrigger.asp', cookie)
+    rows = _valid_rows(src, 'stPortTrigger')
+    return {'entries_total': len(rows), 'entries_enabled': sum(1 for r in rows if r.get('Enable') == '1')}
+
+
+def dhcp_static_status(c, cookie):
+    src = _page(c, '/html/bbsp/dhcpstatic/dhcpstatic.asp', cookie)
+    rows = _valid_rows(src, 'stDhcp')
+    return {'reservations_total': len(rows), 'reservations_enabled': sum(1 for r in rows if r.get('Enable') == '1')}
+
+
+def static_route_status(c, cookie):
+    src = _page(c, '/html/bbsp/staticroute/staticroute.asp', cookie)
+    rows = _valid_rows(src, 'stStaticRoute')
+    by_if = {}
+    for r in rows:
+        i = r.get('Interface', '') or '?'; by_if[i] = by_if.get(i, 0) + 1
+    return {'static_routes_total': len(rows), 'by_interface': by_if}
+
+
+def dns_status(c, cookie):
+    src = _page(c, '/html/bbsp/dnsconfiguration/dnsconfigcommon.asp', cookie)
+    d = (_valid_rows(src, 'stDnsInfo') or [{}])[0]
+    return {'dns_server_enabled': d.get('DnsServerEnable', ''), 'dns_type': d.get('type', ''),
+            'dns_policy': d.get('policy', '')}
+
+
+EXTRA2_TOOLS = {
+    'modem_dhcpv6_status': ('Ringkasan DHCPv6: jumlah lease dan entri host (read-only). Alamat klien tidak ditampilkan.', dhcpv6_status),
+    'modem_route_status': ('Ringkasan tabel routing: jumlah per protokol dan per interface, ada default route IPv4 atau tidak (read-only).', route_status),
+    'modem_ntp_status': ('Status sinkronisasi waktu (NTP): aktif, zona waktu, interval, server NTP (read-only).', ntp_status),
+    'modem_alg_status': ('Status ALG (FTP, SIP, PPTP, dll.): aktif atau tidak (read-only).', alg_status),
+    'modem_port_trigger_status': ('Ringkasan port trigger: jumlah entri dan yang aktif. Nomor port tidak ditampilkan (read-only).', port_trigger_status),
+    'modem_dhcp_static_status': ('Ringkasan DHCP static (reservasi): jumlah dan yang aktif. IP dan MAC tidak ditampilkan (read-only).', dhcp_static_status),
+    'modem_static_route_status': ('Ringkasan route statis: jumlah dan per interface. Alamat tujuan tidak ditampilkan (read-only).', static_route_status),
+    'modem_dns_status': ('Status konfigurasi DNS: aktif, tipe, policy (read-only). Alamat DNS tidak ditampilkan.', dns_status),
+}
+
 TOOLS.update(EXTRA_TOOLS)
+TOOLS.update(EXTRA2_TOOLS)
 
 
 def handle(msg):
