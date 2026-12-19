@@ -83,4 +83,4 @@ mcp_servers:
 
 ## Lisensi
 
-Belum ditentukan oleh pemilik repo.
+MIT. Lihat file [LICENSE](LICENSE).
